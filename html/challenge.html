@@ -1,0 +1,150 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Proof of Work</title>
+<style>
+  body{font-family:sans-serif;max-width:680px;margin:10vh auto;padding:0 16px;color:#222}
+  .bar{height:6px;background:#eee;border-radius:3px;overflow:hidden;margin-top:10px}
+  .bar>i{display:block;height:100%;background:#4a90e2;width:0%}
+  code{background:#f6f8fa;padding:2px 6px;border-radius:4px}
+</style>
+<h1>Working...</h1>
+<p>Performing a short proof-of-work (~2s on modern devices) to verify your browser. This helps protect the site from automated abuse.</p>
+<p>It will complete automatically. If it takes too long, please check your CPU load or try another browser.</p>
+<div class="bar"><i id="p"></i></div>
+<p id="s">Preparing...</p>
+<script>
+(async function(){
+  const params = new URLSearchParams(location.search);
+  const ret = params.get('ret') || '/';
+  const resp = await fetch('/_pow/issue', { cache: 'no-store' });
+  const meta = await resp.json();
+  const challenge = { nonce: meta.nonce, diff: meta.diff, ret };
+
+  function hexToBytes(hex){
+    const out = new Uint8Array(hex.length/2);
+    for (let i=0;i<out.length;i++){
+      out[i] = parseInt(hex.substr(i*2,2),16);
+    }
+    return out;
+  }
+
+  function setCounter(block, n){
+    block[16] = (n>>>24)&255;
+    block[17] = (n>>>16)&255;
+    block[18] = (n>>> 8)&255;
+    block[19] = (n     )&255;
+  }
+
+  function ror(x,n){ return (x>>>n) | (x<<(32-n)); }
+
+  function sha256_block(block){
+    const K = new Uint32Array([
+      0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+      0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+      0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+      0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+      0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+      0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+      0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+      0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+    ]);
+    const w = new Uint32Array(64);
+    for (let i=0;i<16;i++){
+      w[i] = (block[i*4]<<24) | (block[i*4+1]<<16) | (block[i*4+2]<<8) | (block[i*4+3]);
+    }
+    for (let i=16;i<64;i++){
+      const x = w[i-15], y = w[i-2];
+      const s0 = (ror(x,7) ^ ror(x,18) ^ (x>>>3))>>>0;
+      const s1 = (ror(y,17) ^ ror(y,19) ^ (y>>>10))>>>0;
+      w[i] = (((w[i-16] + s0)>>>0) + ((w[i-7] + s1)>>>0))>>>0;
+    }
+    let a=0x6a09e667, b=0xbb67ae85, c=0x3c6ef372, d=0xa54ff53a;
+    let e=0x510e527f, f=0x9b05688c, g=0x1f83d9ab, h=0x5be0cd19;
+    for (let i=0;i<64;i++){
+      const S1 = (ror(e,6) ^ ror(e,11) ^ ror(e,25))>>>0;
+      const ch = ((e & f) ^ ((~e) & g))>>>0;
+      let t1 = (((((h + S1)>>>0) + ch)>>>0) + K[i])>>>0;
+      t1 = (t1 + w[i])>>>0;
+      const S0 = (ror(a,2) ^ ror(a,13) ^ ror(a,22))>>>0;
+      const maj = ((a & b) ^ (a & c) ^ (b & c))>>>0;
+      const t2 = (S0 + maj)>>>0;
+      h=g; g=f; f=e;
+      e=(d + t1)>>>0;
+      d=c; c=b; b=a;
+      a=(t1 + t2)>>>0;
+    }
+    a=(a+0x6a09e667)>>>0; b=(b+0xbb67ae85)>>>0; c=(c+0x3c6ef372)>>>0; d=(d+0xa54ff53a)>>>0;
+    e=(e+0x510e527f)>>>0; f=(f+0x9b05688c)>>>0; g=(g+0x1f83d9ab)>>>0; h=(h+0x5be0cd19)>>>0;
+    const out = new Uint8Array(32);
+    const vs = [a,b,c,d,e,f,g,h];
+    for (let i=0;i<8;i++){
+      const v = vs[i];
+      out[i*4  ] = (v>>>24)&255;
+      out[i*4+1] = (v>>>16)&255;
+      out[i*4+2] = (v>>> 8)&255;
+      out[i*4+3] = (v     )&255;
+    }
+    return out;
+  }
+
+  function hasLeadingZeroBits(digest, bits){
+    const full = bits>>3, rem = bits & 7;
+    for (let i=0;i<full;i++) if (digest[i] !== 0) return false;
+    if (rem){
+      if ((digest[full] >>> (8-rem)) !== 0) return false;
+    }
+    return true;
+  }
+
+  const block = new Uint8Array(64);
+  block.set(hexToBytes(challenge.nonce), 0);
+  block[20] = 0x80;
+  block[63] = 160; // 20 bytes * 8
+
+  const status = document.getElementById('s');
+  const bar = document.getElementById('p');
+  let counter = 0>>>0;
+  let found = -1;
+  let start = performance.now();
+  let iter = 0;
+
+  async function workLoop(){
+    const CHUNK = 5000;
+    for (let i=0;i<CHUNK;i++){
+      setCounter(block, counter);
+      const digest = sha256_block(block);
+      if (hasLeadingZeroBits(digest, challenge.diff)){
+        found = counter;
+        break;
+      }
+      counter = (counter + 1)>>>0;
+    }
+    iter += CHUNK;
+    const elapsed = performance.now() - start;
+    const hps = iter / (elapsed/1000);
+    const est = Math.pow(2, challenge.diff) / (hps || 1);
+    bar.style.width = Math.min(99, (elapsed/ (est*1000))*100).toFixed(1) + "%";
+    status.textContent = "Searching... tried " + iter + " (" + Math.round(hps).toLocaleString() + "/s), elapsed " + elapsed.toFixed(0) + " ms";
+
+    if (found >= 0){
+      status.textContent = "Solved. Submitting...";
+      try{
+        const r = await fetch("/_pow/verify", {
+          method: "POST",
+          headers: {"content-type":"application/json"},
+          body: JSON.stringify({ nonce: challenge.nonce, counter: found })
+        });
+        if (!r.ok){ throw new Error("verify failed"); }
+        location.replace(challenge.ret || "/");
+      }catch(e){
+        status.textContent = "Verify failed: " + e;
+        setTimeout(()=>location.reload(), 1500);
+      }
+      return;
+    }
+    setTimeout(workLoop, 0);
+  }
+
+  workLoop();
+})();
+</script>
